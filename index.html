@@ -1,0 +1,143 @@
+<!-- NightLights Inc. – All Videos
+     Paste into a Webador "HTML" widget on a new page (e.g. /all-videos).
+     Every visit pulls the live upload list from YouTube, so new videos appear on their own.
+     SETUP: put your YouTube Data API key on the API_KEY line below (see notes in chat). -->
+<div id="nl-videos">
+  <div class="nl-bar">
+    <input id="nl-q" type="search" placeholder="Search all videos" aria-label="Search videos">
+    <div id="nl-chips" role="group" aria-label="Filter by channel"></div>
+  </div>
+  <p id="nl-status" role="status">Loading videos…</p>
+  <div id="nl-grid"></div>
+  <button id="nl-more" hidden>Show more videos</button>
+</div>
+
+<style>
+#nl-videos{--bg:#14142b;--card:#1f1f40;--ink:#f3efe2;--dim:#a9a8c4;--glow:#f2c75c;font-family:Georgia,"Times New Roman",serif;color:var(--ink);background:var(--bg);padding:24px;border-radius:14px;max-width:1200px;margin:0 auto}
+#nl-videos *{box-sizing:border-box}
+.nl-bar{display:flex;flex-direction:column;gap:14px;margin-bottom:18px}
+#nl-q{width:100%;padding:12px 14px;font:inherit;color:var(--ink);background:var(--card);border:1px solid #38386a;border-radius:8px}
+#nl-q:focus,.nl-chip:focus-visible,#nl-more:focus-visible,.nl-play:focus-visible{outline:2px solid var(--glow);outline-offset:2px}
+#nl-chips{display:flex;flex-wrap:wrap;gap:8px}
+.nl-chip{font:inherit;font-size:.9rem;padding:6px 12px;border-radius:999px;border:1px solid #38386a;background:transparent;color:var(--dim);cursor:pointer}
+.nl-chip[aria-pressed="true"]{background:var(--glow);border-color:var(--glow);color:#14142b;font-weight:700}
+#nl-status{color:var(--dim);margin:0 0 14px}
+#nl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:18px}
+.nl-card{background:var(--card);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
+.nl-media{position:relative;aspect-ratio:16/9;background:#000}
+.nl-media img,.nl-media iframe{position:absolute;inset:0;width:100%;height:100%;border:0;object-fit:cover}
+.nl-play{position:absolute;inset:0;width:100%;height:100%;border:0;padding:0;background:none;cursor:pointer}
+.nl-play::after{content:"";position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;background:rgba(20,20,43,.78) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23f2c75c' d='M9 6.5v11l9-5.5z'/%3E%3C/svg%3E") center/60% no-repeat;transition:transform .15s}
+.nl-play:hover::after{transform:scale(1.1)}
+.nl-info{padding:12px 14px 14px}
+.nl-title{font-size:1rem;line-height:1.35;margin:0 0 6px}
+.nl-meta{font-size:.82rem;color:var(--dim)}
+.nl-meta b{color:var(--glow);font-weight:400}
+#nl-more{display:block;margin:24px auto 0;padding:12px 26px;font:inherit;border-radius:8px;border:1px solid var(--glow);background:transparent;color:var(--glow);cursor:pointer}
+#nl-more:hover{background:var(--glow);color:#14142b}
+@media (prefers-reduced-motion:reduce){.nl-play::after{transition:none}}
+</style>
+
+<script>
+(function () {
+  // ---------- SETTINGS ----------
+  var API_KEY = "AIzaSyBctSKCcUEgL73PTmbKsp4wr2n-MtENhk8";
+  var CHANNELS = [
+    { name: "NightLights Inc.",        handle: "officialnightlightsinc" },
+    { name: "NightLights Inc. Gaming", handle: "nightlightsincgaming" },
+    { name: "NightLights Inc. Drawing",handle: "nightlightsdrawing" },
+    { name: "NightLights Inc. Media",  handle: "nightlightsincmedia" },
+    { name: "NightLights Inc. Beats",  handle: "nightlightsincbeats" },
+    { name: "NightLights Inc. Show",   handle: "nightlightstalkshow" }
+  ];
+  var CACHE_MINUTES = 15, PAGE = 24;
+  // ------------------------------
+
+  var API = "https://www.googleapis.com/youtube/v3/";
+  var $ = function (id) { return document.getElementById(id); };
+  var all = [], active = "all", shown = PAGE;
+
+  function store(k, v) { try { if (v === undefined) { var s = localStorage.getItem(k); return s ? JSON.parse(s) : null; } localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } }
+  function get(path) {
+    return fetch(API + path + "&key=" + API_KEY).then(function (r) {
+      if (!r.ok) throw new Error("YouTube API error " + r.status);
+      return r.json();
+    });
+  }
+
+  function channelVideos(ch) {
+    return get("channels?part=contentDetails&forHandle=" + encodeURIComponent("@" + ch.handle)).then(function (d) {
+      if (!d.items || !d.items.length) throw new Error("Channel not found: @" + ch.handle);
+      var uploads = d.items[0].contentDetails.relatedPlaylists.uploads, out = [];
+      function page(token) {
+        return get("playlistItems?part=snippet,contentDetails&maxResults=50&playlistId=" + uploads + (token ? "&pageToken=" + token : "")).then(function (p) {
+          p.items.forEach(function (it) {
+            var s = it.snippet;
+            if (!s.resourceId || s.title === "Private video" || s.title === "Deleted video") return;
+            out.push({ id: s.resourceId.videoId, title: s.title, date: it.contentDetails.videoPublishedAt || s.publishedAt, channel: ch.name });
+          });
+          return p.nextPageToken ? page(p.nextPageToken) : out;
+        });
+      }
+      return page();
+    });
+  }
+
+  function load() {
+    var cached = store("nl_videos");
+    if (cached && Date.now() - cached.t < CACHE_MINUTES * 60000) return Promise.resolve(cached.v);
+    var errs = [];
+    return Promise.all(CHANNELS.map(function (c) {
+      return channelVideos(c).catch(function (e) { console.warn(e); errs.push(c.name + ": " + e.message); return []; });
+    })).then(function (lists) {
+      var v = [].concat.apply([], lists);
+      if (!v.length) throw new Error("No videos came back. " + (errs[0] || "") + (/Failed to fetch|NetworkError|Load failed/i.test(errs[0] || "") ? " (The browser blocked the request to YouTube. This happens in previews, with ad blockers, or if the site's security settings block googleapis.com.)" : ""));
+      v.sort(function (a, b) { return new Date(b.date) - new Date(a.date); });
+      store("nl_videos", { t: Date.now(), v: v });
+      return v;
+    });
+  }
+
+  function esc(s) { var d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
+
+  function render() {
+    var q = $("nl-q").value.trim().toLowerCase();
+    var list = all.filter(function (v) { return (active === "all" || v.channel === active) && (!q || v.title.toLowerCase().indexOf(q) > -1); });
+    $("nl-status").textContent = list.length + " video" + (list.length === 1 ? "" : "s") + (active === "all" ? " across all channels" : " on " + active) + ", newest first";
+    $("nl-grid").innerHTML = list.slice(0, shown).map(function (v) {
+      var d = new Date(v.date).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+      return '<article class="nl-card"><div class="nl-media"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/' + v.id + '/mqdefault.jpg">' +
+        '<button class="nl-play" data-id="' + v.id + '" aria-label="Play ' + esc(v.title).replace(/"/g, "&quot;") + '"></button></div>' +
+        '<div class="nl-info"><h3 class="nl-title">' + esc(v.title) + '</h3><div class="nl-meta"><b>' + esc(v.channel) + '</b> · ' + d + '</div></div></article>';
+    }).join("");
+    $("nl-more").hidden = list.length <= shown;
+  }
+
+  function chips() {
+    var names = ["all"].concat(CHANNELS.map(function (c) { return c.name; }));
+    $("nl-chips").innerHTML = names.map(function (n) {
+      return '<button class="nl-chip" data-ch="' + esc(n) + '" aria-pressed="' + (n === active) + '">' + (n === "all" ? "All channels" : esc(n.replace("NightLights Inc.", "").trim() || "Main")) + '</button>';
+    }).join("");
+  }
+
+  $("nl-chips").addEventListener("click", function (e) {
+    var b = e.target.closest(".nl-chip"); if (!b) return;
+    active = b.getAttribute("data-ch"); shown = PAGE; chips(); render();
+  });
+  $("nl-q").addEventListener("input", function () { shown = PAGE; render(); });
+  $("nl-more").addEventListener("click", function () { shown += PAGE; render(); });
+  $("nl-grid").addEventListener("click", function (e) {
+    var b = e.target.closest(".nl-play"); if (!b) return;
+    var m = b.parentNode;
+    m.innerHTML = '<iframe src="https://www.youtube-nocookie.com/embed/' + b.getAttribute("data-id") + '?autoplay=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen title="Video player"></iframe>';
+  });
+
+  chips();
+  if (API_KEY.indexOf("PASTE_") === 0) {
+    $("nl-status").innerHTML = "This page needs a YouTube API key to list videos. Add it to the API_KEY line in the page code.";
+    return;
+  }
+  load().then(function (v) { all = v; render(); })
+        .catch(function (e) { $("nl-status").textContent = e.message; });
+})();
+</script>
